@@ -5,7 +5,8 @@ Board Reviewer app (the private queue repo).
     tools/.venv/bin/python tools/daily/make_batch.py [--date 2026-11-12] [--subjects 10] [--seeds 6] [--dry-run]
 
 Steps (each one resumes if a run was stopped part way, keyed by date under STATE/runs/<date>/):
-  1. Claude proposes `subjects_per_day` subjects in the style of Brian's 5-star boards, none used before.
+  1. Claude proposes `subjects_per_day` subjects in the style of Brian's 5-star boards, none used before, about half
+     of them animals in a job or costume; families.py drops any from families the game already has plenty of.
   2. gen_images.py makes `seeds` pictures of each on this Mac (Z-Image-Turbo, ~1 min each).
   3. scene_to_board converts them; boards whose subject is cut off or tiny are dropped.
   4. The judge (calibrated to Brian's ratings) rates each; the best `per_subject` per subject with at least
@@ -25,58 +26,86 @@ sys.path.insert(0, TOOLS)
 PROPOSE = """You choose subjects for a kids' puzzle game. Each subject becomes a 40x40 pixel-art picture: a cartoon
 illustration is generated, then shrunk to 40x40 blocks in a 19-color palette.
 
-The designer's ratings of past boards show what works:
-- 5 stars: a cute full-body character with a face and big eyes, standing on a simple sky-and-grass or fitting
-  backdrop.
-- 2-3 stars: landmarks and buildings, plain objects, round things that fill the board as one flat shape (balls,
-  cookies), subjects the same color as their backdrop (a green caterpillar on grass), mostly-white subjects, and big
-  areas of one flat color with no shading.
+What the designer approves: a cute, chubby, full-body character with a big friendly face and big eyes, bright
+saturated colors with darker shading, a thick black outline, and a busy, colorful backdrop that suits it. What he
+denies: flat colors, bland one-color backdrops, faces that are hard to read, subjects that don't look like their
+name, and subjects that look like boards the game already has.
 
-Every board is themed on forest friends and nature. No vehicles, machines, buildings or food. Propose {n} NEW
-subjects, spread across these themes (no more than a few from any one theme in a set):
-- Forest friends: woodland, meadow, pond and countryside animals (fox, hedgehog, owl, deer fawn, bunny, raccoon,
-  badger, squirrel, chipmunk, beaver, otter, mole, bear cub, robin, ...) and nature characters (a mushroom sprite, an
-  acorn kid, a flower fairy, a little tree spirit).
-- Insects and bugs: ladybug, bumblebee, butterfly, dragonfly, firefly, beetle, grasshopper, snail, ...
-- Amphibians: frogs, toads, salamanders, newts, axolotls, ...
-- Sea creatures (a big theme with lots of variety): fish of every kind (clownfish, pufferfish, angelfish, seahorse),
-  octopus, squid, jellyfish, sea turtle, crab, lobster, starfish, dolphin, whale, shark pup, manta ray, narwhal,
-  sea otter, ...
-- Birds: songbirds, parrots, toucans, flamingos, puffins, ducklings, hummingbirds, peacocks, owls, ...
-- Arctic animals: polar bear, arctic fox, penguin, seal pup, walrus, snowy owl, arctic hare, reindeer, ...
-- Plants and flowers: orchid, tulip, daisy, sunflower, rose, monstera, succulent, cactus, lotus, ... drawn as a cute
-  character with a friendly face, or as a big bloom with rich, shaded colors.
-- Savanna and big cats: lion cub, tiger cub, antelope, hippo, zebra, giraffe, elephant calf, rhino, meerkat, ...
-- Rainforest animals: tree frog, snake, piranha, monkey, sloth, jaguar, chameleon, lemur, ...
-- Farm animals: piglet, calf, lamb, goat kid, chick, duckling, pony, donkey, ...
-Vary the season, time of day and setting (autumn leaves, snowy woods, spring meadow, coral reef, ice floe, jungle
-canopy, pond at sunset, ...).
-- One main character each: animal-plus-prop or animal-plus-job combos with big props make the face small and score
-  low.
-- Rich color with darker shading on the subject, and a backdrop with several medium-sized features rather than one
-  big empty area: big flat areas of one color make dull boards.
-- The scene is the subject's real home: underwater for fish and sea life, ice and snow for arctic animals, jungle for
-  rainforest animals, a barnyard for farm animals. Never a sea creature among trees. Name scene features that carry
-  their own shading and texture (rippled water, rocks, coral, leafy bushes, clouds), not plain sky or flat ground.
-- Avoid mostly-one-color subjects (an all-white swan, a green frog on green leaves): the subject's colors must
-  stand out from the scene.
-Vary colors across the set, and make each subject contrast with its backdrop. Never reuse or closely repeat these
-existing names: {used}.
+The game already has hundreds of boards of wild baby animals, and many now look alike at 40x40: the 17th kitten
+looks like the other 16 in a different color. So propose {n} NEW subjects in this mix:
+
+1. About HALF: an animal dressed for a job, sport, hobby or costume, standing upright like a person. The designer's
+   favorites are like this: Hippo Plumber, Raccoon Mechanic, Owl Librarian, Otter Sailor, Corgi Detective, Shiba
+   Samurai, Opossum Nurse, Yak Mountaineer. The outfit and hat tell the story and change the shape and colors, so
+   each one looks new. Pick an animal with a clear, recognizable head (any animal, including cats, dogs and frogs)
+   and a role from trades (plumber, electrician, firefighter, baker, beekeeper, lighthouse keeper, blacksmith,
+   carpenter, gardener, mail carrier), adventure (astronaut, deep-sea diver, pirate captain, archaeologist, cowboy,
+   knight, explorer), sports (hockey goalie, surfer, skier, baseball catcher, ballerina, sumo wrestler, boxer),
+   performers (rock guitarist, DJ, magician, opera singer, drummer, painter) or anything similar. Keep it readable:
+   full body, big face, a bold colorful outfit with darker shading, and at most one SMALL tool held close to the
+   body (a wrench, a whisk, a torch); never a vehicle, a big machine, or a prop bigger than the head. The backdrop is
+   the workplace or venue (a bakery counter with bread loaves, a firehouse with a red door and a ladder, a ship's
+   deck with a sail and waves, an ice rink with nets).
+   Mix the animals widely: no two in a set share an animal or a role. Don't use these animals, which already have
+   their share of roles: {animals_full}. Don't use these roles again: {roles_full}.
+{season}
+2. A FEW (2-3 per 20): a baby fantasy creature with a cute face (griffin chick, jackalope, kirin foal, baby sea
+   serpent, yeti cub, little gnome, baby hippogriff, ...), each with a strong, unusual shape and rich colors.
+
+3. The REST: real creatures with a body shape the game doesn't have yet. Do NOT propose any of these families,
+   which the game has plenty of:
+{closed}
+   At most ONE from each of these families in the whole set:
+{slow}
+   Good directions: unusual shapes (pangolin, armadillo, aardvark, platypus, tapir, okapi, anteater, sea slug,
+   mantis shrimp, seahorse, narwhal, walrus, puffin, pelican, hedgehog, porcupine, beaver, mole, bat), insects
+   other than butterflies, and sea creatures other than reef fish. The scene is the creature's real home:
+   underwater for sea life, ice and snow for arctic animals, jungle for rainforest animals. Never a sea creature
+   among trees.
+
+For every subject:
+- One main character, big and centered.
+- Rich color with darker shading on the subject, and a backdrop with several medium-sized, shaded features rather
+  than one big empty area: big flat areas of one color make dull boards.
+- The subject's colors must stand out from the scene; avoid mostly-one-color subjects.
+Vary colors across the set. Never reuse or closely repeat these existing names: {used}.
 
 For each give:
-- name: 1-3 words, Title Case, what the board is called in the game (e.g. "Red Panda")
+- name: 1-3 words, Title Case, what the board is called in the game (e.g. "Raccoon Mechanic", "Red Panda")
+- kind: "role" for an animal in a job/sport/hobby/costume, "fantasy" for a fantasy creature, else "creature"
+- animal: the animal, lowercase (e.g. "raccoon"); for fantasy and creature subjects the creature
+- role: the job, sport, hobby or costume, lowercase (e.g. "mechanic"); "" unless kind is "role"
 - thing: a vivid one-line description for the image generator: a cute, chubby, full-body {{subject}} with a friendly
-  face, its pose, and its main colors (with darker shading), e.g. "a chubby cartoon red panda cub sitting up and
-  waving, rusty orange fur with darker brown legs, a cream face mask and a ringed bushy tail"
-- scene: 3-4 big, simple backdrop features that suit it and contrast with its colors, e.g. "a bright blue sky, two
-  puffy white clouds, a green bamboo stalk, a grassy hill"."""
+  face, its pose, its outfit if any, and its main colors (with darker shading), e.g. "a chubby cartoon raccoon
+  mechanic standing and grinning, a bright blue overall with a red cap and a small silver wrench in one paw, gray fur
+  with a black eye mask and a ringed tail"
+- scene: 3-4 big, simple backdrop features that suit it and contrast with its colors, e.g. "a red garage door, a
+  tire stack, a pegboard of tools, a checkered floor"."""
+
+# A seasonal theme for some of the role subjects, by month, so the feed has something timely.
+SEASONS = {
+    1: "snow and New Year: skier, snowboarder, ice skater, snowman builder, New Year party host",
+    2: "Valentine's Day and winter sports: valentine mail carrier, chocolatier, hockey player, figure skater",
+    3: "spring and St. Patrick's Day: gardener planting seeds, kite flyer, leprechaun costume, rain-boots puddle jumper",
+    4: "spring rain and Easter: egg painter, umbrella and raincoat, bird watcher, florist",
+    5: "spring sports and outdoors: baseball player, soccer goalie, camper, fisherman",
+    6: "summer: lifeguard, surfer, ice cream vendor, scuba diver, beach sandcastle builder",
+    7: "summer and fireworks: marching band drummer, camp counselor, kayaker, park ranger",
+    8: "late summer: county fair judge, farmer, tennis player, sailor",
+    9: "back to school and fall: teacher, school crossing guard, football player, apple picker",
+    10: "Halloween costumes: witch, wizard, vampire, pirate, mummy, superhero, pumpkin carver",
+    11: "harvest and Thanksgiving: farmer with a pumpkin, pie baker, autumn hiker, harvest festival fiddler",
+    12: "winter holidays: Santa's elf, toy maker, snowball fighter, hot cocoa vendor, ice fisher, caroler",
+}
 
 SCHEMA = {
     "type": "object",
     "properties": {"subjects": {"type": "array", "items": {
         "type": "object",
-        "properties": {"name": {"type": "string"}, "thing": {"type": "string"}, "scene": {"type": "string"}},
-        "required": ["name", "thing", "scene"], "additionalProperties": False}}},
+        "properties": {"name": {"type": "string"}, "kind": {"type": "string", "enum": ["role", "fantasy", "creature"]},
+                       "animal": {"type": "string"}, "role": {"type": "string"},
+                       "thing": {"type": "string"}, "scene": {"type": "string"}},
+        "required": ["name", "kind", "animal", "role", "thing", "scene"], "additionalProperties": False}}},
     "required": ["subjects"],
     "additionalProperties": False,
 }
@@ -96,22 +125,43 @@ def used_names():
     return names
 
 
-def propose(n, used):
+def propose(n, used, month=None):
+    """n new subjects that pass the family rules (families.py). Claude is asked for a few extra, since some get
+    dropped for being in a full family or reusing an animal or role."""
+    import families
     from feedback import for_subjects
-    prompt = PROPOSE.format(n=n, used=", ".join(sorted(used))) + for_subjects()
+    month = month or datetime.date.today().month
+    animals_full, roles_full = families.used_up()
+    season = (f"   This month, make about a third of the role subjects fit the season: {SEASONS[month]}.\n"
+              if month in SEASONS else "")
+    prompt = PROPOSE.format(n=n + 6, used=", ".join(sorted(used)), animals_full=", ".join(animals_full) or "none",
+                            roles_full=", ".join(roles_full) or "none", season=season,
+                            closed=families.closed_text(), slow=families.slow_text()) + for_subjects()
     if os.environ.get("CHIPMUNK_CLAUDE") != "api":  # Brian's Claude account (claude_cli.py) unless told otherwise
         import claude_cli
         out = claude_cli.ask([{"type": "text", "text": prompt}], SCHEMA)["subjects"]
     else:
         out = propose_api(prompt)
     low = {u.lower() for u in used}
-    seen, keep = set(), []
+    seen, fresh = set(), []
     for s in out:
         k = s["name"].strip().lower()
         if k not in low and k not in seen:
             seen.add(k)
-            keep.append(dict(s, name=s["name"].strip()))
+            fresh.append(dict(s, name=s["name"].strip()))
+    keep, dropped = families.keep(fresh)
+    for name, why in dropped:
+        log(f"  dropped subject {name}: {why}")
     return keep[:n]
+
+
+def record_tried(subjects):
+    """Mark subjects tried (and their roles used) in the queue repo right away, so a crash or restart never proposes
+    them again. Returns the files to push."""
+    import families
+    tried = load(os.path.join(QUEUE, "tried.json"), [])
+    save(os.path.join(QUEUE, "tried.json"), sorted(set(tried) | {s["name"] for s in subjects}), indent=0)
+    return ["tried.json"] + (["roles.json"] if families.record_roles(subjects) else [])
 
 
 def propose_api(prompt):
@@ -142,11 +192,9 @@ def main():
     if not os.path.exists(spec):
         subjects = propose(a.subjects, used_names())
         save(spec, {"date": a.date, "subjects": subjects}, indent=1)
-        # Record them as tried right away, so a crash doesn't make tomorrow pick them again.
-        tried = load(os.path.join(QUEUE, "tried.json"), [])
-        save(os.path.join(QUEUE, "tried.json"), sorted(set(tried) | {s["name"] for s in subjects}), indent=0)
+        files = record_tried(subjects)
         if not a.dry_run:
-            push(QUEUE, "main", f"Subjects for {a.date}", ["tried.json"])
+            push(QUEUE, "main", f"Subjects for {a.date}", files)
     subjects = json.load(open(spec))["subjects"]
     log(f"{len(subjects)} subjects:", ", ".join(s["name"] for s in subjects))
 

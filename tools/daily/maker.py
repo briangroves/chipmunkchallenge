@@ -32,7 +32,7 @@ from common import CFG, QUEUE, STATE, TOOLS, ensure_clone, load, log, push, save
 
 sys.path.insert(0, TOOLS)
 from feedback import history  # noqa: E402
-from make_batch import propose, used_names  # noqa: E402
+from make_batch import propose, record_tried, used_names  # noqa: E402
 
 GEN = os.path.join(STATE, "gen")
 SUBJECTS = os.path.join(STATE, "subjects.json")   # proposed, not made yet
@@ -68,9 +68,7 @@ def next_subject():
         todo = propose(CFG.get("propose_at_once", 20), used_names())
         save(SUBJECTS, todo, indent=1)
         # Mark them tried right away, so they're never proposed again even if the Mac restarts.
-        tried = load(os.path.join(QUEUE, "tried.json"), [])
-        save(os.path.join(QUEUE, "tried.json"), sorted(set(tried) | {s["name"] for s in todo}), indent=0)
-        push(QUEUE, "main", f"Subjects: {', '.join(s['name'] for s in todo)}", ["tried.json"])
+        push(QUEUE, "main", f"Subjects: {', '.join(s['name'] for s in todo)}", record_tried(todo))
         log("new subjects:", ", ".join(s["name"] for s in todo))
     return todo[0]
 
