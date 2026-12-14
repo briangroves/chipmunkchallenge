@@ -1067,16 +1067,13 @@ final class GameModel: ObservableObject {
     /// A rating is due once this win's coins have landed, so the prompt never covers the win itself.
     private var reviewDue = false
     private static let reviewAskedAtKey = "native.reviewAskedAt"
-    static let reviewEveryLevels = 10
-    static let reviewMinGap: TimeInterval = 3 * 24 * 3600
+    static let reviewAtLevel = 10
 
-    /// Ask for a rating after every 10th level (10, 20, 30...), at most once every 3 days. Apple's prompt can't tell
-    /// the app whether the player rated, but iOS itself stops showing it to players who already rated and limits it
-    /// to 3 times a year, so asking stops on its own once they have.
+    /// Ask for a rating once, after the first 10th level won (level 10, or the next multiple of 10 for a player past
+    /// it), and never again. Apple's prompt can't tell the app whether the player rated, so one ask is all. A player
+    /// asked before version 3.5 (the date is saved) isn't asked again.
     private func noteLevelWonForReview(_ levelNumber: Int) {
-        guard levelNumber % Self.reviewEveryLevels == 0 else { return }
-        let last = store.double(forKey: Self.reviewAskedAtKey)
-        guard Date().timeIntervalSince1970 - last >= Self.reviewMinGap else { return }
+        guard levelNumber % Self.reviewAtLevel == 0, store.object(forKey: Self.reviewAskedAtKey) == nil else { return }
         reviewDue = true
     }
 
@@ -1622,8 +1619,11 @@ final class GameModel: ObservableObject {
     /// The light tap used for small confirmations.
     func lightTap() { buzz() }
 
+    /// Adds (or with n < 0 spends) tools. A player holds at most `Tool.maxHeld` of each: tools won or bought past that
+    /// are lost. (Anyone holding more from before version 3.5 keeps them, and gets no more until they're under it.)
     private func addTools(_ t: Tool, _ n: Int) {
-        tools[t] = max(0, count(t) + n)
+        let have = count(t)
+        tools[t] = n > 0 ? max(have, min(Tool.maxHeld, have + n)) : max(0, have + n)
         store.set(Dictionary(uniqueKeysWithValues: tools.map { ($0.key.rawValue, $0.value) }), forKey: "native.tools")
     }
 
@@ -1946,6 +1946,9 @@ enum Tool: String, CaseIterable, Identifiable {
         case .wand: return "Magic Wand"
         }
     }
+
+    /// The most of one tool a player can hold.
+    static let maxHeld = 99
 
     /// How many one purchase gives, and for how many coins.
     var pack: Int {
