@@ -94,7 +94,7 @@ public enum Practice {
 
     public static var count: Int { boards.count }
 
-    /// The base for practice board k (no rocks, lakes or lock).
+    /// The base for practice board k (no rocks, lakes, burrows or lock).
     public static func base(_ k: Int) -> LevelBase { LevelBase(name: boards[k].name, rows: boards[k].rows) }
 
     /// The build key practice boards play on: the easiest skill setting (5 slots).

@@ -400,7 +400,7 @@ public func generateLevel(base: LevelBase, seed baseSeed: Int, diffKey: String =
         if let ct = def.ctarget { def.ctarget = min(0.75, max(0.08, ct / t)) }
         if let cg = def.cgoal, t != 1 { def.cgoal = min(0.98, max(0.05, pow(cg, t))) }
     }
-    let art = Art(rows: base.rows, rocks: base.rocks, water: base.water, lock: def.lock,
+    let art = Art(rows: base.rows, rocks: base.rocks, water: base.water, burrows: base.burrows, lock: def.lock,
                   slots: def.slots)
     /* Passes: strict (nests of 5 or more), then relaxed when the strict build jams. The web game relaxes straight to
        nests of 1; the native game first relaxes only to 3 (so a nest under 3 appears only when even that jams, or a
