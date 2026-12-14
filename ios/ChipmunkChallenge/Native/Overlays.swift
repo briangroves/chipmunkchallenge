@@ -486,7 +486,7 @@ struct ResultCard: View {
         if model.feedbackShown {
             let pick = model.tailorPick
             VStack(spacing: 6) {
-                Text("Next level:")
+                Text("Level after next:")
                     .font(Theme.body(13, 800))
                     .foregroundStyle(Theme.ink)
                     .cssLine(Theme.uiBody(13, 800), 13 * 1.45)
@@ -537,7 +537,7 @@ struct ResultCard: View {
             .foregroundStyle(Color(hex: 0x4A5841))
             .cssLine(Theme.uiBody(13, 800), 13 * 1.45 - 1)
         if model.easedNext {
-            Note("Five losses in a row, so your next level will be a little easier.")
+            Note("Five losses in a row, so the level after next will be a little easier.")
         }
         Row {
             Big("Undo last tap") { model.undo() }

@@ -244,6 +244,11 @@ final class GameModel: ObservableObject {
     private var autoGoal = Skill.easiest
     private var wonGoal = Skill.easiest
     private var buildTask: Task<Void, Never>?
+    /// The Level Play board "Next level" opens, built in the background while the player plays (Prebuild).
+    private var prebuild: Prebuild?
+    /// The next Level Play board and the challenge it was (or is being) built at. Fixed once its build starts, so a
+    /// change to the player's skill after that (a win, a pick on the win card, five losses) moves the board after it.
+    private var upcoming: CurrentLevel?
     private let haptics = Haptics()
     /// Ticks a chipmunk stands at its block before heading home with it (a quarter second at normal speed).
     static let pickupPause: Double = 25
@@ -317,7 +322,7 @@ final class GameModel: ObservableObject {
         var goal: Double
         var tries: Int
     }
-    private static let skillKey = "native.skill", currentKey = "native.currentLevel"
+    private static let skillKey = "native.skill", currentKey = "native.currentLevel", upcomingKey = "native.upcoming"
 
     private var sceneID = 0
     private let store = UserDefaults.standard
@@ -338,6 +343,7 @@ final class GameModel: ObservableObject {
         // A player from before skill-based levels starts where the old ramp had them (at most its hardest).
         skill = store.data(forKey: Self.skillKey).flatMap { try? JSONDecoder().decode(Skill.self, from: $0) }
             ?? Skill(goal: Difficulty.rampGoal(min(savedBoard + 1, Difficulty.rampN)))
+        upcoming = store.data(forKey: Self.upcomingKey).flatMap { try? JSONDecoder().decode(CurrentLevel.self, from: $0) }
         current = store.data(forKey: Self.currentKey).flatMap { try? JSONDecoder().decode(CurrentLevel.self, from: $0) }
             ?? CurrentLevel(index: -1, goal: Skill.easiest, tries: 1)
         hapticsOn = store.object(forKey: "native.haptics") == nil ? true : store.bool(forKey: "native.haptics")
@@ -566,17 +572,91 @@ final class GameModel: ObservableObject {
         boardIndex = i
         UserDefaults.standard.set(i, forKey: Self.boardKey)
         queueLesson()
-        // A new level takes the player's skill as it is now; the level in progress keeps the challenge it started at.
+        // A new level takes the challenge it was built ahead at (or the player's skill as it is now); the level in
+        // progress keeps the challenge it started at.
         if current.index != i {
-            current = CurrentLevel(index: i, goal: skill.goal, tries: 1)
+            current = CurrentLevel(index: i, goal: goal(forBoard: i), tries: 1)
+            upcoming = nil
             saveSkill()
         }
         let key = Difficulty.skillKey(current.goal)
         build(base: catalog.base(forBoard: i), key: key, seed: catalog.seed(forBoard: i, attempt: attempt),
               aim: LevelCatalog.baseAim(key), baked: nil, attempt: attempt, title: catalog.levelPlay[i].name, subtitle: "Level \(levelNumber(i))",
-              label: "",
-              boxes: BoxSource(rows: catalog.levelPlay[i].rows, id: catalog.levelPlay[i].id, index: i,
-                               board: i < 20 ? .warmup(i + 1) : .level(i + 1)))
+              label: "", boxes: boxSource(forBoard: i))
+    }
+
+    /// Level Play board i's mystery boxes.
+    private func boxSource(forBoard i: Int) -> BoxSource {
+        BoxSource(rows: catalog.levelPlay[i].rows, id: catalog.levelPlay[i].id, index: i,
+                  board: i < 20 ? .warmup(i + 1) : .level(i + 1))
+    }
+
+    /// The challenge Level Play board i is played at: the level in progress keeps its own, the next board the one it
+    /// was built ahead at, any other the player's skill now.
+    private func goal(forBoard i: Int) -> Double {
+        if current.index == i { return current.goal }
+        if let u = upcoming, u.index == i { return u.goal }
+        return skill.goal
+    }
+
+    // MARK: - Building ahead
+
+    /// A Level Play board being built (or built) before the player asks for it.
+    private struct Prebuild {
+        let index: Int
+        let key: String
+        let seed: Int
+        /// The picture with its mystery-box pockets cut out, as `build` would cut it.
+        let base: LevelBase
+        let meter: BuildMeter
+        let task: Task<LevelBox, Never>
+        var level: Level?
+    }
+
+    /// The Level Play board the win card's "Next level" will open, if there is one.
+    private var nextBoard: Int? {
+        switch mode {
+        case .level: return catalog.playable(from: boardIndex + 1)
+        case .practice: return practiceIndex == Practice.count - 1 ? boardIndex : nil
+        case .daily: return nil
+        }
+    }
+
+    /// Start building Level Play board i in the background (at low priority, so play stays smooth), unless it's
+    /// already built or building. Its challenge is fixed now (`upcoming`).
+    private func buildAhead(_ i: Int) {
+        guard i >= 0, i < catalog.levelPlay.count else { return }
+        if current.index != i, upcoming?.index != i {
+            upcoming = CurrentLevel(index: i, goal: skill.goal, tries: 1)
+            saveSkill()
+        }
+        let key = Difficulty.skillKey(goal(forBoard: i))
+        let seed = catalog.seed(forBoard: i, attempt: 1)
+        let boxes = boxSource(forBoard: i)
+        let cut = pocketBase(catalog.base(forBoard: i), id: boxes.id, seed: seed, index: boxes.index,
+                             board: boxes.board, claimed: Set(picked))
+        if let p = prebuild, p.index == i, p.key == key, p.seed == seed, p.base == cut.base { return }
+        let meter = BuildMeter(), aim = LevelCatalog.baseAim(key), cutBase = cut.base
+        let task = Task.detached(priority: .utility) { () -> LevelBox in
+            var o = BuildOptions.game
+            o.aim = aim
+            o.meter = meter
+            return LevelBox(generateLevelRetrying(base: cutBase, seed: seed, diffKey: key, options: o))
+        }
+        prebuild = Prebuild(index: i, key: key, seed: seed, base: cutBase, meter: meter, task: task)
+        Task { [weak self] in
+            let built = await task.value
+            guard let self, self.prebuild?.task == task else { return }
+            self.prebuild?.level = built.level
+        }
+    }
+
+    /// The board built ahead, if it is exactly the one asked for (taken: a board is played once).
+    private func takePrebuild(index: Int, key: String, seed: Int, base: LevelBase) -> Prebuild? {
+        guard mode == .level, let p = prebuild, p.index == index, p.key == key, p.seed == seed, p.base == base
+        else { return nil }
+        prebuild = nil
+        return p
     }
 
     /// Load practice board k (0-based). Practice boards are hand-made and small, cost no hearts and don't change the
@@ -673,13 +753,20 @@ final class GameModel: ObservableObject {
             return
         }
         let cutBase = cut.base
+        // Built ahead while the last board was played: start it now, or wait for the rest of its build.
+        let ahead = takePrebuild(index: boxes.index, key: key, seed: seed, base: cutBase)
+        if let lv = ahead?.level {
+            start(lv)
+            return
+        }
+        if let ahead { buildMeter = ahead.meter }
         buildTask = Task { [weak self] in
-            let built = await Task.detached(priority: .userInitiated) { () -> LevelBox in
+            let built = await (ahead?.task ?? Task.detached(priority: .userInitiated) { () -> LevelBox in
                 var o = BuildOptions.game
                 o.aim = aim
                 o.meter = meter
                 return LevelBox(generateLevelRetrying(base: cutBase, seed: seed, diffKey: key, options: o))
-            }.value
+            }).value
             guard let self, !Task.isCancelled, self.loadToken == token else { return }
             self.buildTask = nil
             if let lv = built.level {
@@ -693,6 +780,8 @@ final class GameModel: ObservableObject {
     private func start(_ lv: Level) {
         level = lv
         restart()
+        // While this board is played, the next one builds.
+        if let j = nextBoard { buildAhead(j) }
     }
 
     /// Play the same board again from the start.
@@ -754,6 +843,11 @@ final class GameModel: ObservableObject {
     private func saveSkill() {
         if let d = try? JSONEncoder().encode(skill) { store.set(d, forKey: Self.skillKey) }
         if let d = try? JSONEncoder().encode(current) { store.set(d, forKey: Self.currentKey) }
+        if let u = upcoming, let d = try? JSONEncoder().encode(u) {
+            store.set(d, forKey: Self.upcomingKey)
+        } else {
+            store.removeObject(forKey: Self.upcomingKey)
+        }
     }
 
     /// A different board from the same picture.
@@ -871,11 +965,11 @@ final class GameModel: ObservableObject {
             tailorPick = nil
             feedbackShown = true
             switch change {
-            case .warmup: skillNote = "Warm-up level, so the next one stays easy."
-            case .harder: skillNote = current.tries == 1 ? "First-try win, so the next level is a little harder."
-                : "Second-try win, so the next level is a tiny bit harder."
-            case .same: skillNote = helped ? "You used help, so the next level stays about the same."
-                : "The next level stays about the same."
+            case .warmup: skillNote = "Warm-up level, so the levels ahead stay easy."
+            case .harder: skillNote = current.tries == 1 ? "First-try win, so the level after next is a little harder."
+                : "Second-try win, so the level after next is a tiny bit harder."
+            case .same: skillNote = helped ? "You used help, so the level after next stays about the same."
+                : "The level after next stays about the same."
             }
             current = CurrentLevel(index: -1, goal: skill.goal, tries: 1)
             saveSkill()
@@ -1151,8 +1245,8 @@ final class GameModel: ObservableObject {
         goHome()
     }
 
-    /// Win card choice: the next level a little easier, the same, or a little harder than the one just won. It
-    /// replaces the win's automatic change, and picks replace each other.
+    /// Win card choice: the level after next a little easier, the same, or a little harder than the one just won
+    /// (the next one is already built). It replaces the win's automatic change, and picks replace each other.
     func pickTailor(_ k: Skill.Feedback) {
         tailorPick = k
         skill.goal = Skill.picked(k, boardGoal: wonGoal, auto: autoGoal)

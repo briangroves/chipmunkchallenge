@@ -93,8 +93,22 @@ public struct Difficulty: Codable, Equatable, Sendable {
         "skill\(Int((min(Skill.easiest, max(Skill.hardest, goal)) * 1000).rounded()))"
     }
 
-    /// Extra settings registered at run time (the daily puzzle's).
-    nonisolated(unsafe) public static var custom: [String: Difficulty] = [:]
+    /// Extra settings registered at run time (the daily puzzle's). Locked: the app builds the next board in the
+    /// background while the player plays (and may start the daily puzzle) on the main thread.
+    public static var custom: [String: Difficulty] {
+        get {
+            customLock.lock()
+            defer { customLock.unlock() }
+            return customStore
+        }
+        set {
+            customLock.lock()
+            customStore = newValue
+            customLock.unlock()
+        }
+    }
+    private static let customLock = NSLock()
+    nonisolated(unsafe) private static var customStore: [String: Difficulty] = [:]
 
     public static func named(_ key: String) -> Difficulty {
         if let d = custom[key] { return d }
