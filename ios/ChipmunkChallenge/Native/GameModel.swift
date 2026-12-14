@@ -301,6 +301,8 @@ final class GameModel: ObservableObject {
         var lost: Bool
         var count: Int { lost ? lostCount : tools.count }
         var lostCount = 0
+        /// Tools the boxes held that didn't go in: the player already has `Tool.maxHeld` of them.
+        var full: [Tool] = []
     }
 
     /// A box the open area has reached this try: on hold until the board is cleared without help.
@@ -461,8 +463,9 @@ final class GameModel: ObservableObject {
     }
 
     /// The first win of the day clears the Daily Challenge: the streak goes on (or starts again at 1) and streak
-    /// days earn bonus mystery boxes. Returns those boxes' tools, or nil when today was already cleared.
-    private func creditDaily() -> [Tool]? {
+    /// days earn bonus mystery boxes. Returns those boxes' tools (and any the backpack had no room for), or
+    /// nil when today was already cleared.
+    private func creditDaily() -> (tools: [Tool], full: [Tool])? {
         let day = Self.dayNo()
         guard daily.last != day else { return nil }
         daily.streak = daily.last == day - 1 ? daily.streak + 1 : 1
@@ -470,26 +473,27 @@ final class GameModel: ObservableObject {
         daily.last = day
         daily.best = max(daily.best, daily.streak)
         saveDaily()
-        var tools: [Tool] = []
+        var tools: [Tool] = [], full: [Tool] = []
         for _ in 0..<(Self.streakBonus[daily.streak] ?? 0) {
             guard let t = randomUnlocked() else { break }
             tools.append(t)
-            addTools(t, 1)
+            if !addTools(t, 1) { full.append(t) }
         }
         if Self.proPassDays.contains(daily.streak), !proBought {
             startPass()
             passJustStarted = true
         }
-        return tools
+        return (tools, full)
     }
 
     /// Mark the win card when this win cleared today's challenge, with any streak-bonus boxes.
-    private func noteDaily(_ tools: [Tool]?) {
-        guard let tools else { return }
+    private func noteDaily(_ bonus: (tools: [Tool], full: [Tool])?) {
+        guard let bonus else { return }
+        let tools = bonus.tools
         lastWin.dailyCleared = true
         lastWin.proPass = passJustStarted
         passJustStarted = false
-        if !tools.isEmpty { lastWin.bonusBox = BoxReveal(tools: tools, lost: false) }
+        if !tools.isEmpty { lastWin.bonusBox = BoxReveal(tools: tools, lost: false, full: bonus.full) }
     }
 
     private var isFailed: Bool { if case .failed = status { return true } else { return false } }
@@ -1621,10 +1625,12 @@ final class GameModel: ObservableObject {
 
     /// Adds (or with n < 0 spends) tools. A player holds at most `Tool.maxHeld` of each: tools won or bought past that
     /// are lost. (Anyone holding more from before version 3.5 keeps them, and gets no more until they're under it.)
-    private func addTools(_ t: Tool, _ n: Int) {
+    /// Returns false when nothing could be added (the backpack already holds `Tool.maxHeld` of it).
+    @discardableResult private func addTools(_ t: Tool, _ n: Int) -> Bool {
         let have = count(t)
         tools[t] = n > 0 ? max(have, min(Tool.maxHeld, have + n)) : max(0, have + n)
         store.set(Dictionary(uniqueKeysWithValues: tools.map { ($0.key.rawValue, $0.value) }), forKey: "native.tools")
+        return n <= 0 || count(t) > have
     }
 
     private func resetTools() {
@@ -1860,8 +1866,8 @@ final class GameModel: ObservableObject {
         guard giftReady, let t = randomUnlocked() else { return }
         giftDay = Self.dayNo()
         store.set(giftDay, forKey: "native.giftDay")
-        addTools(t, 1)
-        giftShown = BoxReveal(tools: [t], lost: false)
+        let fit = addTools(t, 1)
+        giftShown = BoxReveal(tools: [t], lost: false, full: fit ? [] : [t])
         buzz(.success)
     }
 
@@ -1874,13 +1880,13 @@ final class GameModel: ObservableObject {
         let hs = held
         held = []
         if helped { return BoxReveal(tools: [], lost: true, lostCount: hs.count) }
-        var keys = picked
+        var keys = picked, full: [Tool] = []
         for h in hs {
             if !keys.contains(h.key) { keys.append(h.key) }
-            addTools(h.tool, 1)
+            if !addTools(h.tool, 1) { full.append(h.tool) }
         }
         store.set(Array(keys.suffix(500)), forKey: Self.pickedKey)
-        return BoxReveal(tools: hs.map(\.tool), lost: false)
+        return BoxReveal(tools: hs.map(\.tool), lost: false, full: full)
     }
 
     // MARK: - Pickup haptic

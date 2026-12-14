@@ -51,6 +51,14 @@ struct BoxRevealView: View {
     private var n: Int { min(3, max(1, box.count)) }
     private var boxSize: CGFloat { n > 1 ? 52 : 64 }
 
+    /// "Backpack full: Magic Wand is at 99, the most you can hold."
+    private var fullNote: String {
+        var names: [String] = []
+        for t in box.full where !names.contains(t.name) { names.append(t.name) }
+        return "Backpack full: \(names.joined(separator: " and ")) \(names.count > 1 ? "are" : "is") at \(Tool.maxHeld), "
+            + "the most you can hold."
+    }
+
     var body: some View {
         ZStack {
             HStack(spacing: 8) {
@@ -80,8 +88,23 @@ struct BoxRevealView: View {
         .frame(minWidth: 84, minHeight: 84)
         .padding(.top, 6)
         .padding(.bottom, 2)
+        .overlay(alignment: .bottom) {
+            // A tool the player already has the most of: it doesn't go in, and the card says why.
+            if !box.lost && !box.full.isEmpty {
+                Text(fullNote)
+                    .font(Theme.body(13, 800))
+                    .foregroundStyle(Color(hex: 0xC62828))
+                    .multilineTextAlignment(.center)
+                    .fixedSize()
+                    .offset(y: 20)
+                    .opacity(phase >= 3 ? 1 : 0)
+            }
+        }
+        .padding(.bottom, !box.lost && !box.full.isEmpty ? 20 : 0)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(box.lost ? "Mystery box lost" : "Mystery box: " + box.tools.map(\.name).joined(separator: ", "))
+        .accessibilityLabel(box.lost ? "Mystery box lost"
+                            : "Mystery box: " + box.tools.map(\.name).joined(separator: ", ")
+                              + (box.full.isEmpty ? "" : ". " + fullNote))
         .task {
             if box.lost { return }
             if reduceMotion {
