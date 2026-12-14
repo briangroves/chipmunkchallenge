@@ -1,40 +1,29 @@
 import Foundation
 
 /* ---- Terrain for the native game's later boards (since 2026-11-21) ----
-   Three additions on top of the web game's rocks and lock, all decided from the picture and the board number, so a
+   Two additions on top of the web game's rocks and lock, all decided from the picture and the board number, so a
    board always comes out the same:
 
    - Boulders (from BOULDERS_FROM): now and then one rock clump is a big boulder field instead of a 2x2-3x4 clump.
    - Lakes (from LAKE_FROM): only where the picture itself draws water, a lake, river or sea (2026-11-24: never made
      up, and never the sky). Which pictures draw water is decided by eye (Resources/water-boards.json, or a feed
      board's own `water` flag); `drawnWater` then finds the water's cells. That water becomes one body of water
-     critters can't cross. A piece of the picture the water walls in (an island) gets a burrow to it.
-   - Burrows (from BURROW_FROM): two holes joined underground, with or without water: from near the edge into the
-     middle of the picture, or between two places deep inside it, so opening one opens the other.
+     critters can't cross.
 
-   Every board is checked so each block can still be reached from the edge (through burrows where there are any).
-   A layout that would wall blocks in is dropped, so terrain never makes a board impossible.
+   Every board is checked so each block can still be reached from the edge. A layout that would wall blocks in is
+   dropped (a lake that cuts off an island goes), so terrain never makes a board impossible.
+
+   (Burrows, two holes joined underground, were tried from 2026-11-21 and removed in version 3.5: they didn't play
+   well.)
 
    The web game has none of this, so `levelBase(..., terrain: false)` (the parity tests) leaves it out. */
 
-public let BOULDERS_FROM = 60, LAKE_FROM = 75, BURROW_FROM = 100
+public let BOULDERS_FROM = 60, LAKE_FROM = 75
 
 /// What a board's terrain adds to the picture.
 public struct Terrain: Equatable, Sendable {
     public var rocks: [Int] = []
     public var water: [Int] = []
-    /// Pairs of board cells, [a0, b0, a1, b1, ...].
-    public var burrows: [Int] = []
-}
-
-/// How many standalone burrows board n gets: none before BURROW_FROM, one on the first burrow board, then one on a
-/// growing share of boards, and from board 150 sometimes two.
-func burrowCount(_ n: Int) -> Int {
-    if n < BURROW_FROM { return 0 }
-    if n == BURROW_FROM { return 1 }
-    let r = RNG(seed: n * 32_452_843 + 9)
-    guard r.next() < min(0.6, 0.35 + Double(n - BURROW_FROM) / 400) else { return 0 }
-    return n >= 150 && r.next() < 0.35 ? 2 : 1
 }
 
 /// One rock clump becomes a boulder field.
@@ -129,14 +118,8 @@ func pieces(W: Int, H: Int, _ inside: (Int) -> Bool) -> [[Int]] {
 
 // MARK: - Reachability
 
-/// Cells (not rock or water) a critter can't get to from the board's edge, even digging through every block and
-/// using every burrow. A burrow end is open ground, so `burrows` pass through.
-func walledIn(W: Int, H: Int, solid: Set<Int>, burrows: [Int]) -> [Int] {
-    var link: [Int: Int] = [:]
-    for k in stride(from: 0, to: burrows.count - 1, by: 2) {
-        link[burrows[k]] = burrows[k + 1]
-        link[burrows[k + 1]] = burrows[k]
-    }
+/// Cells (not rock or water) a critter can't get to from the board's edge, even digging through every block.
+func walledIn(W: Int, H: Int, solid: Set<Int>) -> [Int] {
     var seen = [Bool](repeating: false, count: W * H), q: [Int] = []
     for i in 0..<(W * H) where !solid.contains(i) {
         let r = i / W, c = i % W
@@ -146,9 +129,7 @@ func walledIn(W: Int, H: Int, solid: Set<Int>, burrows: [Int]) -> [Int] {
         }
     }
     while let i = q.popLast() {
-        var next = neighbors(i, W: W, H: H)
-        if let p = link[i] { next.append(p) }
-        for j in next where !seen[j] && !solid.contains(j) {
+        for j in neighbors(i, W: W, H: H) where !seen[j] && !solid.contains(j) {
             seen[j] = true
             q.append(j)
         }
@@ -284,82 +265,10 @@ public func drawnWater(_ rowsIn: [String]) -> Set<Int> {
     guard !water.isEmpty else { return [] }
 
     // 3. Small bits the water encloses (highlights drawn on it) are water too; bigger ones (a duck, an island) stay.
-    let open = Set(walledIn(W: W, H: H, solid: water, burrows: []))
+    let open = Set(walledIn(W: W, H: H, solid: water))
     for comp in pieces(W: W, H: H, { open.contains($0) }) where comp.count <= WATER_HOLE { water.formUnion(comp) }
     if Double(water.count) > WATER_MAX_SHARE * Double(W * H) { return [] }
     return water
-}
-
-/// Burrows to every piece of the picture the water walls in: one end just outside the water, as low on the board as
-/// it can be (critters come from below), the other just inside the island's shore, nearest it.
-func islandBurrows(W: Int, H: Int, solid: Set<Int>, water: Set<Int>) -> [Int] {
-    var out: [Int] = []
-    func shore(_ i: Int) -> Bool { neighbors(i, W: W, H: H).contains { water.contains($0) } }
-    for _ in 0..<6 {
-        let shut = Set(walledIn(W: W, H: H, solid: solid, burrows: out))
-        guard let start = shut.min() else { break }
-        var island: Set<Int> = [start], q = [start]
-        while let i = q.popLast() {
-            for j in neighbors(i, W: W, H: H) where shut.contains(j) && !island.contains(j) {
-                island.insert(j)
-                q.append(j)
-            }
-        }
-        let used = Set(out)
-        let outer = (0..<(W * H)).filter { !solid.contains($0) && !shut.contains($0) && !used.contains($0) && shore($0) }
-        let inner = island.filter { shore($0) && !used.contains($0) }
-        guard let bo = outer.max(by: { ($0 / W, -abs($0 % W - W / 2)) < ($1 / W, -abs($1 % W - W / 2)) }),
-              let bi = inner.min(by: { gap($0, bo, W: W) < gap($1, bo, W: W) }) else { break }
-        out += [bo, bi]
-    }
-    return out
-}
-
-// MARK: - Burrows on their own
-
-/// A cell in the middle of a big patch of one colour, so a hole never lands on a small detail like an eye.
-func plainSpot(_ i: Int, _ rows: [[Character]], W: Int, H: Int) -> Bool {
-    let r = i / W, c = i % W
-    guard r >= 2, c >= 2, r < H - 2, c < W - 2, c < rows[r].count else { return false }
-    let k = rows[r][c]
-    var same = 0
-    for dr in -2...2 {
-        for dc in -2...2 where c + dc < rows[r + dr].count && rows[r + dr][c + dc] == k { same += 1 }
-    }
-    return same >= 23
-}
-
-/// One standalone burrow clear of `avoid` (rocks, water) and of the ends already placed: from just inside the edge
-/// into the depths of the picture, or between two places deep inside it.
-func standaloneBurrow(_ rows: [[Character]], W: Int, H: Int, avoid: Set<Int>, ends: [Int], _ r: RNG) -> [Int]? {
-    func depth(_ i: Int) -> Int { min(i / W, i % W, H - 1 - i / W, W - 1 - i % W) }
-    func clear(_ i: Int) -> Bool {
-        !avoid.contains { gap($0, i, W: W) < 2 } && !ends.contains { gap($0, i, W: W) < 6 }
-    }
-    let deep = (0..<(W * H)).filter { depth($0) >= 8 && plainSpot($0, rows, W: W, H: H) && clear($0) }
-    guard !deep.isEmpty else { return nil }
-    let fromEdge = r.next() < 0.5
-    var best: [Int]?, bs = -1.0
-    for _ in 0..<80 {
-        let b = deep[min(deep.count - 1, Int(r.next() * Double(deep.count)))]
-        let a: Int
-        if fromEdge {
-            // Just inside the left, right or top edge (the bottom is where critters start anyway).
-            let side = Int(r.next() * 3), k = 4 + Int(r.next() * Double((side == 2 ? W : H) - 8))
-            a = side == 0 ? k * W + 1 : side == 1 ? k * W + W - 2 : W + k
-            guard clear(a) else { continue }
-        } else {
-            a = deep[min(deep.count - 1, Int(r.next() * Double(deep.count)))]
-        }
-        let d = Double(gap(a, b, W: W))
-        if d < 12 { continue }
-        let sc = d + r.next() * 6
-        if sc > bs {
-            bs = sc
-            best = [a, b]
-        }
-    }
-    return best
 }
 
 // MARK: - The board's terrain
@@ -402,33 +311,18 @@ public func terrainFor(_ rowsIn: [String], _ n: Int, rocks: [Int]?, drawsWater: 
     if !water.isEmpty {
         t.water = water.sorted()
         t.rocks = t.rocks.filter { i in !water.contains { gap($0, i, W: W) < 2 } }
-        t.burrows += islandBurrows(W: W, H: H, solid: Set(t.rocks).union(water), water: water)
     }
 
-    // Burrows on their own.
-    for _ in 0..<burrowCount(n) {
-        if let b = standaloneBurrow(rows, W: W, H: H, avoid: Set(t.rocks).union(t.water), ends: t.burrows, r) {
-            t.burrows += b
-        }
-    }
-
-    // Nothing may be walled in (blank cells don't matter). Drop what doesn't fit: first the water (and the burrows
-    // that went to its islands), then the boulder field (back to the web game's clumps).
+    // Nothing may be walled in (blank cells don't matter). Drop what doesn't fit: first the water, then the boulder
+    // field (back to the web game's clumps).
     func shutBlocks() -> Bool {
-        let ends = Set(t.burrows)
-        return walledIn(W: W, H: H, solid: Set(t.rocks).union(t.water), burrows: t.burrows).contains { i in
+        walledIn(W: W, H: H, solid: Set(t.rocks).union(t.water)).contains { i in
             let q = i / W, c = i % W
-            return c < rows[q].count && rows[q][c] != "." && !ends.contains(i)
+            return c < rows[q].count && rows[q][c] != "."
         }
     }
     if shutBlocks() {
-        var kept: [Int] = []
-        for k in stride(from: 0, to: t.burrows.count - 1, by: 2) {
-            let pair = [t.burrows[k], t.burrows[k + 1]]
-            if !pair.contains(where: { i in neighbors(i, W: W, H: H).contains { water.contains($0) } }) { kept += pair }
-        }
         t.water = []
-        t.burrows = kept
         if shutBlocks() { t.rocks = rocks ?? [] }
     }
     return t

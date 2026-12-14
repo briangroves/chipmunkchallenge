@@ -189,7 +189,7 @@ public struct LevelCatalog: Decodable, Sendable {
         i < 20 ? "warm\(i + 1)" : "lv\(i + 1)"
     }
 
-    /// The picture plus this board's rocks, lakes, burrows and locked slot.
+    /// The picture plus this board's rocks, lakes and locked slot.
     public func base(forBoard i: Int) -> LevelBase {
         let p = levelPlay[i]
         return levelBase(name: p.name, rows: p.rows, boardNumber: i + 1, terrain: true, drawsWater: drawsWater(i))

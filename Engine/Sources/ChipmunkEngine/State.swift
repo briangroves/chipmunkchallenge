@@ -92,18 +92,8 @@ public struct State: Sendable {
 
 func openFrom(_ lv: Level, _ s: inout State, _ seeds: [Int]) {
     let W = lv.W, H = lv.H, key = lv.art.key
-    let bt = lv.art.burrowTo
     var q = seeds
     while let i = q.popLast() {
-        // A burrow: reaching one end opens the other.
-        if !bt.isEmpty, bt[i] >= 0 {
-            let p = bt[i]
-            if s.b[p] == 0 && s.o[p] == 0 {
-                s.o[p] = 1
-                openNav(lv, &s, p)
-                q.append(p)
-            }
-        }
         let r = i / W, c = i % W
         for k in 0..<4 {
             let j: Int
