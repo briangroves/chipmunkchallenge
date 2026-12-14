@@ -1,9 +1,13 @@
 """Ask Claude through the `claude` command line, signed in to Brian's Claude account, instead of the API key.
 
 The board maker's two Claude calls (proposing subjects, judging boards) go through `ask`, so they count against the
-Claude plan's usage limits rather than API credits. Sign in once in Terminal:
+Claude plan's usage limits rather than API credits. An ordinary `claude auth login` sign-in expires after a while
+and can't be renewed unattended, so the maker uses a long-lived token kept in the login Keychain. Make one with:
 
-    claude auth login
+    claude setup-token
+    security add-generic-password -U -a "$USER" -s chipmunk-boards-claude -w '<token>'
+
+A CLAUDE_CODE_OAUTH_TOKEN already in the environment wins; with neither, the CLI's own sign-in is used.
 
 `ask(content, schema)` takes Messages-API content blocks (text and base64 images) and returns the JSON object
 matching `schema`.
@@ -16,6 +20,17 @@ import subprocess
 import tempfile
 
 MODEL = "claude-opus-5-5"
+KEYCHAIN_SERVICE = "chipmunk-boards-claude"
+
+
+def keychain_token():
+    """The long-lived token from `claude setup-token`, if it's stored in the login Keychain."""
+    try:
+        r = subprocess.run(["/usr/bin/security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
 def find():
@@ -31,7 +46,11 @@ def find():
 
 
 def ask(content, schema, effort="medium", timeout=900):
-    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # use the Claude account sign-in
+    env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_API_KEY"}  # use the Claude account, not API credits
+    if not env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        token = keychain_token()
+        if token:
+            env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     msg = {"type": "user", "message": {"role": "user", "content": content}}
     with tempfile.TemporaryDirectory() as cwd:  # nowhere near a project: no CLAUDE.md, no project settings
         r = subprocess.run(
