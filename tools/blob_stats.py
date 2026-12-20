@@ -112,7 +112,7 @@ def spearman(a, b):
 
 def load_history():
     h = [json.loads(l) for l in open(os.path.join(STATE, "queue", "history.jsonl")) if l.strip()]
-    return [b for b in h if b.get("decision") in ("approve", "deny") and b.get("rows")]
+    return [b for b in h if b.get("decision") in ("approve", "deny") and b.get("rows") and not b.get("auto")]
 
 
 RATED_AT = "c9666e9"   # the commit whose levels.json / boards.json hold the boards as Brian rated them

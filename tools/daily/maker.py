@@ -15,6 +15,16 @@ Exploration: about `explore_rate` of subjects send a board the judge would norma
 one, or the one it likes least), marked "explore": true. Brian's answers on those teach the judge where "too fiddly"
 and "too flat" really start, which boards it already likes can never show.
 
+Auto-approve: boards the judge gives `auto_approve_stars` or more are pushed with an approval already on file
+(decisions/<id>.json, marked "auto": true), so Board Review never shows them and publish.py puts them in the game on
+its next run. Set it to 0 to review everything. The judge doesn't learn from these approvals (feedback.history).
+
+Bonus boards: when it would otherwise rest, and nobody has touched the Mac for `bonus_idle_minutes`, it keeps going
+and looks only for boards good enough to auto-approve (marked "bonus": true; they don't count toward the day's
+batch). A bonus subject whose best board is merely good goes to STATE/spare.json (at most `daily_boards`) for a later
+day's batch, so the subject isn't wasted; one with nothing usable has its pictures deleted. Leave
+`bonus_idle_minutes` out to turn this off.
+
 Saving time: a subject's pictures are judged as they're painted; once `min_seeds` are done and one scores at least
 `good_enough`, the rest aren't painted.
 
@@ -25,6 +35,9 @@ import argparse
 import datetime
 import os
 import random
+import re
+import shutil
+import subprocess
 import sys
 import time
 
@@ -37,6 +50,7 @@ from make_batch import propose, record_tried, used_names  # noqa: E402
 GEN = os.path.join(STATE, "gen")
 SUBJECTS = os.path.join(STATE, "subjects.json")   # proposed, not made yet
 OUTBOX = os.path.join(STATE, "outbox.json")       # judged and picked, not pushed yet
+SPARE = os.path.join(STATE, "spare.json")         # good boards from bonus time, for a later day's batch
 LAST_PUSH = os.path.join(STATE, "last-push")
 
 
@@ -58,6 +72,12 @@ class Painter:
         img.save(path + ".tmp.png")
         os.replace(path + ".tmp.png", path)
         log(f"  {s['name']} seed {seed}: {time.time() - t:.0f}s")
+
+
+def top_rated(stars):
+    """Good enough to go in the game without Brian's review."""
+    cut = CFG.get("auto_approve_stars", 0)
+    return bool(cut) and stars >= cut
 
 
 def next_subject():
@@ -84,9 +104,10 @@ def judged(s, judge):
             if pb.usable(info)]
 
 
-def make(s, painter, judge, explore=False):
+def make(s, painter, judge, explore=False, bonus=False):
     """Pictures -> boards -> judged. Normally the best board if the judge gives it at least `min_p` (and it isn't
-    more fragmented than `frag_max`); for an exploration subject, a board from outside that range."""
+    more fragmented than `frag_max`); for an exploration subject, a board from outside that range. A bonus subject
+    gets all its pictures unless one earns an auto-approval sooner."""
     from gen_images import slug
     d = os.path.join(GEN, slug(s["name"]))
     os.makedirs(d, exist_ok=True)
@@ -98,7 +119,8 @@ def make(s, painter, judge, explore=False):
             painted += 1
         if not explore and seed >= CFG.get("min_seeds", 3):
             cands = judged(s, judge)
-            if any(c[0]["p"] >= CFG.get("good_enough", 0.7) for c in cands):
+            if any(top_rated(c[0]["stars"]) and c[0]["stats"]["share_in_1"] <= CFG.get("frag_max", 0.15) if bonus
+                   else c[0]["p"] >= CFG.get("good_enough", 0.7) for c in cands):
                 break
     cands = judged(s, judge)
     frag = CFG.get("frag_max", 0.15)
@@ -112,7 +134,7 @@ def make(s, painter, judge, explore=False):
     else:
         ok = [c for c in cands if c[0]["p"] >= CFG["min_p"] and c[0]["stats"]["share_in_1"] <= frag]
         good = sorted(ok, key=lambda c: -c[0]["p"])[:CFG["per_subject"]]
-    log(f"{s['name']}{' (exploring)' if explore else ''}: {painted} painted, judged "
+    log(f"{s['name']}{' (exploring)' if explore else ' (bonus)' if bonus else ''}: {painted} painted, judged "
         f"{[round(c[0]['p'], 2) for c in cands]}, keeping {len(good)}")
     day = time.strftime("%Y-%m-%d")
     out = []
@@ -121,7 +143,11 @@ def make(s, painter, judge, explore=False):
                  judge=j["stars"], reason=j["reason"], blob_p=j["p"], blobs=j["stats"], batch=day, thing=s["thing"])
         if explore:
             b["explore"] = True
+        if bonus and top_rated(b["judge"]):
+            b["bonus"] = True
         out.append(b)
+    if bonus and not out:
+        shutil.rmtree(d, ignore_errors=True)
     return out
 
 
@@ -141,9 +167,9 @@ def code_moved_on():
 
 def waiting():
     """New boards waiting for review: in the queue repo (as of the last fetch) plus held here. Boards already in the
-    game, sent back for a second look (slots.py), don't count."""
+    game, sent back for a second look (slots.py), don't count, nor do held boards that will be auto-approved."""
     return (sum(1 for b in load(os.path.join(QUEUE, "queue.json"), []) if not b.get("audit"))
-            + len(load(OUTBOX, [])))
+            + sum(1 for b in load(OUTBOX, []) if not top_rated(b["judge"])))
 
 
 def last_push_time(now=None):
@@ -153,6 +179,16 @@ def last_push_time(now=None):
     if t > now:
         t -= datetime.timedelta(days=1)
     return t.timestamp()
+
+
+def auto_approve(boards):
+    """Write an approval for each board with at least `auto_approve_stars` stars. Returns those boards."""
+    good = [b for b in boards if top_rated(b["judge"])]
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for b in good:
+        save(os.path.join(QUEUE, "decisions", f"{b['id']}.json"),
+             dict(id=b["id"], name=b["name"], decision="approve", at=now, auto=True))
+    return good
 
 
 def push_due(force=False):
@@ -167,9 +203,16 @@ def push_due(force=False):
         have = {b["id"] for b in queue}
         new = [b for b in out if b["id"] not in have]
         save(qpath, queue + new, indent=0)
-        push(QUEUE, "main", f"{len(new)} new board{'s' * (len(new) != 1)} for review", ["queue.json"])
+        # Same commit as the boards, so Board Review never sees an auto-approved board as waiting.
+        auto = auto_approve(new)
+        n = len(new) - len(auto)
+        push(QUEUE, "main", f"{n} new board{'s' * (n != 1)} for review"
+             + (f", {len(auto)} auto-approved" if auto else ""), ["queue.json"] + ["decisions"] * bool(auto))
         save(OUTBOX, [], indent=0)
-        log(f"pushed {len(new)} boards; {len(queue) + len(new)} waiting for review")
+        log(f"pushed {len(new)} boards, {len(auto)} auto-approved ({sum(1 for b in auto if b.get('bonus'))} of them "
+            f"bonus); {len(queue) + n} waiting for review")
+        if auto:
+            log("auto-approved:", ", ".join(b["name"] for b in auto))
     with open(LAST_PUSH, "w") as f:
         f.write(str(time.time()))
 
@@ -178,9 +221,47 @@ def resting():
     """Why the maker should stop painting for now, or None."""
     if waiting() >= CFG["max_waiting"]:
         return f"{waiting()} boards waiting for review"
-    if len(load(OUTBOX, [])) >= CFG.get("daily_boards", 40):
-        return f"today's {len(load(OUTBOX, []))} boards are ready for the {CFG.get('push_at', 6)}:00 push"
+    batch = sum(1 for b in load(OUTBOX, []) if not b.get("bonus"))
+    if batch >= CFG.get("daily_boards", 40):
+        return f"today's {batch} boards are ready for the {CFG.get('push_at', 6)}:00 push"
     return None
+
+
+def mac_idle():
+    """True when nobody has used the keyboard or mouse for `bonus_idle_minutes`. False if that can't be read."""
+    try:
+        r = subprocess.run(["/usr/sbin/ioreg", "-rd1", "-c", "IOHIDSystem"], capture_output=True, text=True, timeout=30)
+        return int(re.search(r'"HIDIdleTime" = (\d+)', r.stdout)[1]) / 1e9 >= CFG["bonus_idle_minutes"] * 60
+    except (OSError, subprocess.TimeoutExpired, TypeError) as e:
+        log("can't tell whether the Mac is in use:", repr(e))
+        return False
+
+
+def can_bonus():
+    return bool(CFG.get("auto_approve_stars") and CFG.get("bonus_idle_minutes")) and mac_idle()
+
+
+def hold(picked, bonus):
+    """Keep a subject's boards: in the outbox for the next push, or, for a bonus subject's merely good board, in the
+    spares."""
+    for b in picked:
+        if bonus and not b.get("bonus"):
+            spare = load(SPARE, [])
+            if len(spare) < CFG.get("daily_boards", 40):
+                save(SPARE, spare + [b], indent=0)
+        else:
+            save(OUTBOX, load(OUTBOX, []) + [b], indent=0)
+
+
+def use_spare():
+    """Move the oldest spare into the day's batch. False if there are none."""
+    spare = load(SPARE, [])
+    if not spare:
+        return False
+    if spare[0]["id"] not in {b["id"] for b in load(OUTBOX, [])}:
+        save(OUTBOX, load(OUTBOX, []) + spare[:1], indent=0)
+    save(SPARE, spare[1:], indent=0)
+    return True
 
 
 def main():
@@ -197,23 +278,30 @@ def main():
             if a.once and painter is not None:
                 return
             why = resting()
-            if why and not a.once:
+            bonus = bool(why) and not a.once and can_bonus()
+            if why and not a.once and not bonus:
+                if code_moved_on():
+                    log("newer code pushed; restarting on it")
+                    return
                 if why != rested:
                     log(f"{why}; resting")
                 rested = why
                 time.sleep(900)
                 ensure_clone(QUEUE, CFG["queue_repo"])
                 continue
-            rested = None
+            if bonus and rested != "bonus":
+                log(f"{why}; making bonus boards while the Mac is idle")
+            rested = "bonus" if bonus else None
+            explore = a.explore if a.once else not bonus and random.random() < CFG.get("explore_rate", 0.1)
+            if not bonus and not explore and not a.once and use_spare():
+                continue
             if painter is None:
                 painter = Painter()
             # Refit each subject, so Brian's latest decisions count right away.
             ensure_clone(QUEUE, CFG["queue_repo"])
             judge = BlobJudge(history())
             s = next_subject()
-            explore = a.explore if a.once else random.random() < CFG.get("explore_rate", 0.1)
-            picked = make(s, painter, judge, explore)
-            save(OUTBOX, load(OUTBOX, []) + picked, indent=0)
+            hold(make(s, painter, judge, explore, bonus), bonus)
             done_subject(s)
             if code_moved_on():
                 log("newer code pushed; restarting on it")

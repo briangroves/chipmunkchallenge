@@ -12,6 +12,8 @@ from common import QUEUE
 
 
 def history():
+    """Every board Brian decided himself. Auto-approved boards are left out: they're the judge's own opinion, and
+    learning from them would only make it surer of itself."""
     path = os.path.join(QUEUE, "history.jsonl")
     if not os.path.exists(path):
         return []
@@ -21,7 +23,7 @@ def history():
             out.append(json.loads(line))
         except ValueError:
             pass
-    return [h for h in out if h.get("rows") and h.get("decision") in ("approve", "deny")]
+    return [h for h in out if h.get("rows") and h.get("decision") in ("approve", "deny") and not h.get("auto")]
 
 
 def for_judge(n_denied=12, n_approved=8):

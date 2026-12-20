@@ -17,5 +17,7 @@
   "min_p": 0.6,
   "frag_max": 0.15,
   "explore_rate": 0.1,
+  "auto_approve_stars": 5,
+  "bonus_idle_minutes": 10,
   "release_branch": "version-3.0"
 }

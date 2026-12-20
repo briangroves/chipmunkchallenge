@@ -148,7 +148,8 @@ def main():
     with open(os.path.join(QUEUE, "history.jsonl"), "a") as h:
         for i, (f, d) in decisions.items():
             if i in by_id:
-                h.write(json.dumps(dict(by_id[i], decision=d.get("decision"), decided=d.get("at"),
+                auto = {"auto": True} if d.get("auto") else {}   # approved by the maker, not by Brian
+                h.write(json.dumps(dict(by_id[i], **auto, decision=d.get("decision"), decided=d.get("at"),
                                         reasons=d.get("reasons") or [], note=d.get("note") or "",
                                         excellent=d.get("excellent") or [],
                                         applied=time.strftime("%Y-%m-%dT%H:%M:%S"))) + "\n")
